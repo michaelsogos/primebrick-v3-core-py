@@ -13,7 +13,13 @@ description = "Python implementation of the Primebrick core wire contracts (ext-
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-dependencies = []
+# Fixed pins only — docs/ai/package-versioning.md. cryptography is the
+# pre-ratified crypto dependency (fabric-spec divergence chapter
+# crypto-primitives.md); 51.0.1 published 2026-12-04, >7-day rule satisfied,
+# abi3 wheel verified compatible with cp311+.
+dependencies = [
+    "cryptography==51.0.1",
+]
 
 [project.urls]
 Homepage = "https://github.com/michaelsogos/primebrick-v3-core-py"
