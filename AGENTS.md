@@ -50,10 +50,11 @@ source, and never against intuition.
   and fixed pins.
 - **LF byte enforcement** — `.gitattributes` forces `eol=lf`; wire-format
   contracts cannot tolerate newline drift.
-- **`requires-python >= "3.11"`** — the ratified interpreter floor: covers
-  Debian 12 stable and all healthy LTS distros; pip enforces it at install
-  time. Develop on a current Python, never use post-3.11-only syntax without
-  a documented decision.
+- **`requires-python >= "3.13"`** — the ratified interpreter floor (W21
+  dev-container doctrine, arch-polyglot-python-microservices.md §13.53):
+  products pin exact as a physical fact of the container image; libraries
+  carry the floor so external bricks on newer interpreters are never
+  blocked. Never use post-3.13-only syntax without a documented decision.
 
 **Documentation language:** all `*.md` files use **English** (governance docs;
 analysis ledgers in workspace plans may be Italian).
@@ -92,7 +93,7 @@ the governed tool.
 
 All dependency versions in `pyproject.toml` MUST be exact pins (`pkg==1.2.3`).
 NO ranges (`>=`, `~=`, unpinned). The sole exception is the interpreter floor
-`requires-python = ">=3.11"` itself.
+`requires-python = ">=3.13"` itself.
 
 See `docs/ai/package-versioning.md` for the full rule and upgrade procedure.
 
