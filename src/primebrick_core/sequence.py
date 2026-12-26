@@ -21,7 +21,7 @@ to end (python int is arbitrary-precision — the natural mirror).
 """
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 DATE_TOKENS = {"yyyy", "yy", "MM", "dd", "q"}
@@ -408,3 +408,341 @@ def parse_sequence_directive(raw):
     if "tz" in seq:
         decl["tz"] = seq["tz"]
     return {"seq": {**decl, **ctx}}
+
+
+# ---------------------------------------------------------------------------
+# Revive — row-owned period labels (mirror of core/sequence.ts:318-680)
+#
+# `revive_every`/`revive_grace` travel as 'N unit' text (closed vocabulary).
+# A reviving row carries its period in a sez slot (`revive_slot`); the sweep
+# advances that slot's label with derive_period_label — parse-and-preserve,
+# never a declared format. Instant literals: 'at <RFC3339>' pins expire_at,
+# 'until <RFC3339>' pins switch_at; the literal NEVER propagates to a
+# successor — the clone sanitizes it to NULL, so an arbitrary date fires
+# exactly once and the successor lives as the permanent final generation.
+# The canonical emission is machine-prefixed (`@at`/`@until`); the bare
+# forms stay valid on READ — rows authored before the sigil parse unchanged.
+# ---------------------------------------------------------------------------
+
+SEQUENCE_REVIVE_UNITS = ("day", "week", "month", "quarter", "year")
+
+# '15 days', '1 month', '2 years' — the closed wire format.
+REVIVE_INTERVAL_RE = re.compile(r"^(\d+) (day|week|month|quarter|year)s?$")
+
+REVIVE_AT_RE = re.compile(r"^@?at (.+)$")
+REVIVE_UNTIL_RE = re.compile(r"^@?until (.+)$")
+
+# Literal instants are absolute — full RFC3339 with an explicit offset
+# (Z or ±hh:mm); a bare date would be tz-ambiguous.
+RFC3339_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$")
+
+
+def parse_revive_interval(text):
+    """Parse a 'N unit' revive interval — None on anything outside the
+    closed format (validators turn None into the construction error)."""
+    m = REVIVE_INTERVAL_RE.match(text) if isinstance(text, str) else None
+    if not m:
+        return None
+    return {"count": int(m.group(1)), "unit": m.group(2)}
+
+
+def _parse_instant_literal(text, keyword_re):
+    m = keyword_re.match(text) if isinstance(text, str) else None
+    if not m or not RFC3339_RE.match(m.group(1)):
+        return None
+    try:
+        dt = datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt
+
+
+def parse_revive_spec(text):
+    """`revive_every` spec — 'N unit' cadence or 'at <RFC3339>' pin.
+    Returns {"kind":"interval","count","unit"} or {"kind":"at","at"} or None."""
+    iv = parse_revive_interval(text)
+    if iv:
+        return {"kind": "interval", **iv}
+    at = _parse_instant_literal(text, REVIVE_AT_RE)
+    return {"kind": "at", "at": at} if at else None
+
+
+def parse_grace_spec(text):
+    """`revive_grace` spec — 'N unit' offset or 'until <RFC3339>' pin."""
+    iv = parse_revive_interval(text)
+    if iv:
+        return {"kind": "interval", **iv}
+    at = _parse_instant_literal(text, REVIVE_UNTIL_RE)
+    return {"kind": "at", "at": at} if at else None
+
+
+def revive_advance_spec(every, period_kind):
+    """The interval a successor's sez label advances by — the authored
+    interval itself, or '1 <period_kind>' under an 'at' pin (the pattern's
+    own grain is the natural advance — '26'→'27' under a yearly pattern).
+    None when the spec is unparseable or 'at' meets a period-free pattern
+    (no grain to advance)."""
+    spec = parse_revive_spec(every)
+    if not spec:
+        return None
+    if spec["kind"] == "interval":
+        return {"count": spec["count"], "unit": spec["unit"]}
+    if period_kind == "none":
+        return None
+    return {"count": 1, "unit": period_kind}
+
+
+def _wall_to_instant(y, mo, d, h, mi, s, tz):
+    """Wall-clock → instant for a tz — iterative offset correction
+    (converges in ≤3 passes; revive boundaries are local midnights, which
+    always exist on the wall clock). Mirror of wallToInstant."""
+    guess = datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc)
+    target = datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc)
+    for _ in range(4):
+        q = _date_parts(guess, tz)
+        wall = datetime(q["yyyy"], q["MM"], q["dd"], q["HH"], q["mm"], q["ss"], tzinfo=timezone.utc)
+        diff = (target - wall).total_seconds()
+        if diff == 0:
+            break
+        guess = guess + (target - wall)
+    return guess
+
+
+def _days_in_month(y, m):
+    if m == 12:
+        nxt = datetime(y + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        nxt = datetime(y, m + 1, 1, tzinfo=timezone.utc)
+    cur = datetime(y, m, 1, tzinfo=timezone.utc)
+    return (nxt - cur).days
+
+
+def _js_add_months_rollover(y, m, d, h, mi, s, months):
+    """JS Date#setUTCMonth semantics — the day-of-month is kept and overflow
+    ROLLS FORWARD into the following month (Jan 31 + 1mo → Mar 2/3), never
+    clamped. Distinct from derivePeriodLabel's deliberate clamp."""
+    total = (y * 12 + (m - 1)) + months
+    ty = total // 12
+    tm = (total % 12) + 1
+    while True:
+        dim = _days_in_month(ty, tm)
+        if d <= dim:
+            break
+        d -= dim
+        tm += 1
+        if tm > 12:
+            tm = 1
+            ty += 1
+    return ty, tm, d, h, mi, s
+
+
+def revive_add_interval(at, interval, tz=None):
+    """Add a 'N unit' interval to `at` on the WALL calendar of `tz` (grace
+    arithmetic — DST-safe, the wall clock owns the semantics; '1 day' after
+    a DST-jump boundary still lands on the next local midnight, not +24h
+    into the wrong offset). `at` is an instant; the interval walks its
+    zoned wall time forward, then converts back. Mirror of reviveAddInterval."""
+    spec = parse_grace_spec(interval)
+    if not spec:
+        raise ValueError(f'revive interval: invalid format "{interval}"')
+    if spec["kind"] == "at":
+        return spec["at"]
+    iv = spec
+    zone = tz or "UTC"
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    p = _date_parts(at, zone)
+    y, mo, d = p["yyyy"], p["MM"], p["dd"]
+    h, mi, s = p["HH"], p["mm"], p["ss"]
+    if iv["unit"] == "day":
+        base = datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc) + timedelta(days=iv["count"])
+        y, mo, d, h, mi, s = base.year, base.month, base.day, base.hour, base.minute, base.second
+    elif iv["unit"] == "week":
+        base = datetime(y, mo, d, h, mi, s, tzinfo=timezone.utc) + timedelta(days=7 * iv["count"])
+        y, mo, d, h, mi, s = base.year, base.month, base.day, base.hour, base.minute, base.second
+    elif iv["unit"] == "month":
+        y, mo, d, h, mi, s = _js_add_months_rollover(y, mo, d, h, mi, s, iv["count"])
+    elif iv["unit"] == "quarter":
+        y, mo, d, h, mi, s = _js_add_months_rollover(y, mo, d, h, mi, s, 3 * iv["count"])
+    elif iv["unit"] == "year":
+        y, mo, d, h, mi, s = _js_add_months_rollover(y, mo, d, h, mi, s, 12 * iv["count"])
+    return _wall_to_instant(y, mo, d, h, mi, s, zone)
+
+
+def revive_expire_at(at, every, tz=None):
+    """The calendar-anchored expiry instant for a reviving row — the first
+    period boundary strictly after `at` in the row's timezone: start of the
+    current period (midnight today / ISO-week Monday / 1st-of-month /
+    quarter start / Jan-1) + count units. '15 days' is day-aligned rolling
+    from today's local midnight; '1 year' created Mar-15-2026 expires
+    Jan-1-2027 00:00 local. This is the successor's default_from — the
+    at-axis boundary. Mirror of reviveExpireAt."""
+    spec = parse_revive_spec(every)
+    if not spec:
+        raise ValueError(f'revive_every: invalid format "{every}"')
+    if spec["kind"] == "at":
+        return spec["at"]
+    iv = spec
+    zone = tz or "UTC"
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    p = _date_parts(at, zone)
+    y, mo, d = p["yyyy"], p["MM"], p["dd"]
+    # start of the current period on the wall calendar.
+    if iv["unit"] == "week":
+        # ISO week starts Monday — python weekday() is already Monday=0.
+        dow = datetime(y, mo, d, tzinfo=timezone.utc).weekday()
+        start = datetime(y, mo, d, tzinfo=timezone.utc) - timedelta(days=dow)
+    elif iv["unit"] == "month":
+        start = datetime(y, mo, 1, tzinfo=timezone.utc)
+    elif iv["unit"] == "quarter":
+        start = datetime(y, ((mo - 1) // 3) * 3 + 1, 1, tzinfo=timezone.utc)
+    elif iv["unit"] == "year":
+        start = datetime(y, 1, 1, tzinfo=timezone.utc)
+    else:  # day — midnight today
+        start = datetime(y, mo, d, tzinfo=timezone.utc)
+    # advance count units — same arithmetic family as reviveAddInterval.
+    if iv["unit"] == "day":
+        start = start + timedelta(days=iv["count"])
+    elif iv["unit"] == "week":
+        start = start + timedelta(days=7 * iv["count"])
+    elif iv["unit"] == "month":
+        sy, smo, sd, _, _, _ = _js_add_months_rollover(start.year, start.month, start.day, 0, 0, 0, iv["count"])
+        start = datetime(sy, smo, sd, tzinfo=timezone.utc)
+    elif iv["unit"] == "quarter":
+        sy, smo, sd, _, _, _ = _js_add_months_rollover(start.year, start.month, start.day, 0, 0, 0, 3 * iv["count"])
+        start = datetime(sy, smo, sd, tzinfo=timezone.utc)
+    elif iv["unit"] == "year":
+        sy, smo, sd, _, _, _ = _js_add_months_rollover(start.year, start.month, start.day, 0, 0, 0, 12 * iv["count"])
+        start = datetime(sy, smo, sd, tzinfo=timezone.utc)
+    return _wall_to_instant(start.year, start.month, start.day, 0, 0, 0, zone)
+
+
+# Granularity order for the compatibility rule — an increment unit may be
+# coarser than the label's shape, never finer ('1 year' advances
+# 2026-03 → 2027-03; '1 month' cannot render on 2026).
+_UNIT_GRAIN = {"day": 0, "week": 1, "month": 2, "quarter": 3, "year": 4}
+
+_LABEL_SHAPES = [
+    (re.compile(r"^\d{4}-Q[1-4]$"), "YYYY-Q", 3),
+    (re.compile(r"^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$"), "YYYY-Www", 1),
+    (re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$"), "YYYY-MM-DD", 0),
+    (re.compile(r"^\d{4}-(0[1-9]|1[0-2])$"), "YYYY-MM", 2),
+    (re.compile(r"^\d{4}$"), "YYYY", 4),
+    # bare 2-digit: YY or MM — the unit disambiguates.
+    (re.compile(r"^\d{2}$"), "YY", 4),
+]
+
+
+def _iso_week_parts(dt):
+    """ISO-8601 week number + week-year of a UTC date (Thursday rule)."""
+    thu = datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc)
+    # Thursday of the containing ISO week — weekday() Monday=0.
+    thu = thu + timedelta(days=(3 - thu.weekday()))
+    wy = thu.year
+    jan1 = datetime(wy, 1, 1, tzinfo=timezone.utc)
+    wn = int((thu - jan1).total_seconds() // 86400 // 7) + 1
+    return {"wy": wy, "wn": wn}
+
+
+def derive_period_label(current, every):
+    """Advance a row-owned period label by one revive_every interval —
+    parse-and-preserve: the CURRENT value's shape decides the render, never
+    a declared format. 2026→2027, 26→27, 2026-Q1→2026-Q2 (or 2027-Q1 by
+    year unit), 2026-03→2026-04, 2026-W14→2026-W15, 2026-03-16→2026-03-17.
+
+    Compatibility rule: the unit must not be FINER than the label's
+    granularity — '1 month' on 2026 cannot render (raise); '1 year' on
+    2026-03 renders 2027-03. A bare 2-digit label is YY under a year unit,
+    MM under a month unit — anything else is a construction error. Raises
+    on unparseable values: create-time validation calls this same function
+    so a reviving row can never be built with an un-incrementable slot.
+    Mirror of derivePeriodLabel."""
+    interval = parse_revive_interval(every)
+    if not interval:
+        raise ValueError(
+            f'derivePeriodLabel: invalid revive interval "{every}" — expected \'N (day|week|month|quarter|year)[s]\''
+        )
+    count, unit = interval["count"], interval["unit"]
+
+    shape = None
+    for rex, shp, grain in _LABEL_SHAPES:
+        if rex.match(current):
+            shape = {"shape": shp, "grain": grain}
+            break
+    # Bare 2-digit is ambiguous — the unit disambiguates it: '26' under a
+    # year unit is YY; under a month/quarter unit it must also be a valid
+    # month (01–12), anything else is unparseable.
+    if shape and shape["shape"] == "YY":
+        n = int(current)
+        if unit in ("month", "quarter") and 1 <= n <= 12:
+            shape = {"shape": "MM", "grain": 2}
+        elif unit != "year":
+            shape = None
+    if not shape:
+        raise ValueError(f'derivePeriodLabel: unparseable period label "{current}" for \'{every}\'')
+    if _UNIT_GRAIN[unit] < shape["grain"]:
+        raise ValueError(
+            f'derivePeriodLabel: \'{every}\' is finer than the label shape of "{current}" — cannot render'
+        )
+
+    # Month-delta per unit — day/week advance on the UTC instant instead
+    # (only reachable on day/week-grained shapes). add_months CLAMPS the
+    # day to the target month's last day — 2026-01-31 + '1 month' →
+    # 2026-02-28, honest period arithmetic, never a Mar-3 rollover.
+    MONTH_DELTA = {"day": 0, "week": 0, "month": count, "quarter": 3 * count, "year": 12 * count}
+
+    def add_months(y0, m0, d0):
+        total = y0 * 12 + (m0 - 1) + MONTH_DELTA[unit]
+        y = total // 12
+        m = (total % 12) + 1
+        last = _days_in_month(y, m)
+        return datetime(y, m, min(d0, last), tzinfo=timezone.utc)
+
+    shp = shape["shape"]
+    if shp == "YYYY":
+        return str(int(current) + count)
+    if shp == "YY":
+        return _pad2((int(current) + count) % 100)
+    if shp == "MM":
+        # The label carries no year — a year-multiple increment renders
+        # the SAME month value (an un-advancing successor is invalid).
+        if MONTH_DELTA[unit] % 12 == 0:
+            raise ValueError(
+                f'derivePeriodLabel: \'{every}\' does not advance the label "{current}" — bare month shape cannot express it'
+            )
+        return _pad2(((int(current) - 1 + MONTH_DELTA[unit]) % 12) + 1)
+    if shp == "YYYY-MM":
+        y, m = (int(x) for x in current.split("-"))
+        nxt = add_months(y, m, 1)
+        return f"{nxt.year}-{_pad2(nxt.month)}"
+    if shp == "YYYY-Q":
+        y = int(current[:4])
+        q = int(current[6])
+        nxt = add_months(y, (q - 1) * 3 + 1, 1)
+        return f"{nxt.year}-Q{(nxt.month + 2) // 3}"
+    if shp == "YYYY-MM-DD":
+        y, m, d = (int(x) for x in current.split("-"))
+        if unit in ("day", "week"):
+            nxt = datetime(y, m, d, tzinfo=timezone.utc) + timedelta(days=(count if unit == "day" else 7 * count))
+        else:
+            nxt = add_months(y, m, d)
+        return f"{nxt.year}-{_pad2(nxt.month)}-{_pad2(nxt.day)}"
+    if shp == "YYYY-Www":
+        wy = int(current[:4])
+        wn = int(current[6:])
+        # Anchor on the week's Monday, add the interval as a UTC delta,
+        # recompute the ISO week — week units stay week-true, coarser
+        # units land on the same weekday.
+        jan4 = datetime(wy, 1, 4, tzinfo=timezone.utc)
+        monday = jan4 - timedelta(days=jan4.weekday())
+        monday = monday + timedelta(days=(wn - 1) * 7)
+        if unit in ("day", "week"):
+            nxt = monday + timedelta(days=(count if unit == "day" else 7 * count))
+        else:
+            nxt = add_months(monday.year, monday.month, monday.day)
+        p = _iso_week_parts(nxt)
+        return f"{p['wy']}-W{_pad2(p['wn'])}"
+    raise ValueError(f'derivePeriodLabel: \'{every}\' cannot advance a {shp} label ("{current}")')
