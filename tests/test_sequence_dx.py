@@ -197,5 +197,136 @@ class TestDirectiveParsing(unittest.TestCase):
             self.assertIsNone(parse_sequence_directive(raw), raw)
 
 
+class TestReviveMath(unittest.TestCase):
+    """W-SEQNOW.2 — the revive calendar math, byte-mirror of the reference
+    cases (core/sequence.ts revive section + sequence-revive.test.ts seeds)."""
+
+    def utc(self, y, mo, d, h=0, mi=0):
+        return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
+
+    # ── interval parsing ─────────────────────────────────────────────────
+
+    def test_parse_revive_interval_closed_format(self):
+        from primebrick_core.sequence import parse_revive_interval
+
+        self.assertEqual(parse_revive_interval("1 year"), {"count": 1, "unit": "year"})
+        self.assertEqual(parse_revive_interval("15 days"), {"count": 15, "unit": "day"})
+        self.assertEqual(parse_revive_interval("2 quarters"), {"count": 2, "unit": "quarter"})
+        for bad in ["whenever", "1", "year", "1 years extra", "", "1 centurys"]:
+            self.assertIsNone(parse_revive_interval(bad), bad)
+
+    def test_parse_specs_instant_pins(self):
+        from primebrick_core.sequence import parse_grace_spec, parse_revive_spec
+
+        pinned = parse_revive_spec("at 2027-06-16T00:00:00Z")
+        self.assertEqual(pinned["kind"], "at")
+        self.assertEqual(pinned["at"], self.utc(2027, 6, 16))
+        # the machine-prefixed sigil form parses identically
+        self.assertEqual(parse_revive_spec("@at 2027-06-16T00:00:00Z")["kind"], "at")
+        self.assertEqual(parse_grace_spec("until 2027-01-20T00:00:00Z")["kind"], "at")
+        self.assertEqual(parse_grace_spec("30 days"), {"kind": "interval", "count": 30, "unit": "day"})
+        # bare dates are tz-ambiguous — rejected by the RFC3339 gate
+        self.assertIsNone(parse_revive_spec("at 2027-06-16"))
+
+    # ── expire anchoring — calendar boundaries, never rolling ────────────
+
+    def test_expire_at_calendar_anchored(self):
+        from primebrick_core.sequence import revive_expire_at
+
+        self.assertEqual(revive_expire_at(self.utc(2026, 3, 15), "1 year", "UTC"), self.utc(2027, 1, 1))
+        self.assertEqual(revive_expire_at(self.utc(2026, 3, 15), "1 month", "UTC"), self.utc(2026, 4, 1))
+        self.assertEqual(revive_expire_at(self.utc(2026, 3, 15, 15), "1 day", "UTC"), self.utc(2026, 3, 16))
+        self.assertEqual(revive_expire_at(self.utc(2026, 3, 15), "15 days", "UTC"), self.utc(2026, 3, 30))
+        self.assertEqual(revive_expire_at(self.utc(2026, 5, 15), "1 quarter", "UTC"), self.utc(2026, 7, 1))
+        # ISO week starts Monday — Wed Mar-11-2026 rolls back to Mon Mar-9 + 1 week
+        self.assertEqual(revive_expire_at(self.utc(2026, 3, 11), "1 week", "UTC"), self.utc(2026, 3, 16))
+        # the at-pin lands exactly
+        pinned = revive_expire_at(self.utc(2026, 3, 15), "at 2027-06-16T00:00:00Z", "UTC")
+        self.assertEqual(pinned, self.utc(2027, 6, 16))
+
+    def test_expire_at_tz_aware_boundary(self):
+        from primebrick_core.sequence import revive_expire_at
+
+        # Jan-1 00:00 in Europe/Rome is Dec-31 23:00 UTC — the boundary is
+        # wall-calendar in the row's zone, never UTC-midnight.
+        exp = revive_expire_at(self.utc(2026, 3, 15), "1 year", "Europe/Rome")
+        self.assertEqual(exp, datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc))
+
+    # ── grace arithmetic — wall-clock, DST-safe ──────────────────────────
+
+    def test_add_interval_dst_safe(self):
+        from primebrick_core.sequence import revive_add_interval
+
+        # Europe/Rome springs forward 2026-03-29 — '1 day' from Mar-28 23:00 UTC
+        # (midnight Mar-29 local) lands on midnight Mar-30 local = 22:00 UTC,
+        # never +24h into the wrong offset.
+        got = revive_add_interval(self.utc(2026, 3, 28, 23), "1 day", "Europe/Rome")
+        self.assertEqual(got, self.utc(2026, 3, 29, 22))
+
+    def test_add_interval_until_pin_passthrough(self):
+        from primebrick_core.sequence import revive_add_interval
+
+        self.assertEqual(
+            revive_add_interval(self.utc(2027, 1, 1), "until 2027-01-20T00:00:00Z", "UTC"),
+            self.utc(2027, 1, 20),
+        )
+
+    # ── derive_period_label — parse-and-preserve ─────────────────────────
+
+    def test_label_shapes(self):
+        from primebrick_core.sequence import derive_period_label
+
+        cases = [
+            ("2026", "1 year", "2027"),
+            ("26", "1 year", "27"),
+            ("2026-Q1", "1 quarter", "2026-Q2"),
+            ("2026-Q4", "1 quarter", "2027-Q1"),
+            ("2026-Q2", "1 year", "2027-Q2"),
+            ("2026-03", "1 month", "2026-04"),
+            ("2026-03", "1 year", "2027-03"),
+            ("2026-03-16", "1 day", "2026-03-17"),
+            ("2026-W14", "1 week", "2026-W15"),
+            ("03", "1 month", "04"),  # bare 2-digit under a month unit is MM
+        ]
+        for current, every, want in cases:
+            self.assertEqual(derive_period_label(current, every), want, f"{current} + {every}")
+
+    def test_label_month_clamp_never_rollover(self):
+        from primebrick_core.sequence import derive_period_label
+
+        # 2026-01-31 + '1 month' → 2026-02-28 — honest period arithmetic,
+        # never a Mar-3 rollover.
+        self.assertEqual(derive_period_label("2026-01-31", "1 month"), "2026-02-28")
+
+    def test_label_construction_errors(self):
+        from primebrick_core.sequence import derive_period_label
+
+        # finer-than-shape is a construction error
+        with self.assertRaises(ValueError):
+            derive_period_label("2026", "1 month")
+        # bare-month shape cannot express a year-multiple increment
+        with self.assertRaises(ValueError):
+            derive_period_label("03", "12 months")
+        # unparseable label
+        with self.assertRaises(ValueError):
+            derive_period_label("alpha", "1 year")
+        # invalid interval
+        with self.assertRaises(ValueError):
+            derive_period_label("2026", "whenever")
+        # bare 2-digit under day/week is ambiguous — unparseable
+        with self.assertRaises(ValueError):
+            derive_period_label("26", "1 week")
+
+    def test_revive_advance_spec(self):
+        from primebrick_core.sequence import revive_advance_spec
+
+        self.assertEqual(revive_advance_spec("2 years", "none"), {"count": 2, "unit": "year"})
+        # at-pin: the pattern's own grain advances the slot
+        self.assertEqual(revive_advance_spec("at 2027-06-16T00:00:00Z", "year"), {"count": 1, "unit": "year"})
+        # at-pin on a period-free pattern has no grain — construction error upstream
+        self.assertIsNone(revive_advance_spec("at 2027-06-16T00:00:00Z", "none"))
+        self.assertIsNone(revive_advance_spec("junk", "year"))
+
+
 if __name__ == "__main__":
     unittest.main()
