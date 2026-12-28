@@ -1,0 +1,45 @@
+---
+title: Getting started
+description: What primebrick-core-py carries — the wire contracts every Python brick speaks — and why you almost never call it directly.
+---
+
+# Getting started
+
+`primebrick-core-py` is the innermost Python library: the **wire contracts**
+of the Primebrick fabric, shared by every brick and every library above it.
+It carries no I/O and no platform behavior — only the exact byte-level
+vocabularies the fabric speaks.
+
+## What it carries
+
+- **ext-json** — the extended JSON codec: bigint, Decimal, dates and binary
+  travel the wire losslessly, encoded exactly as the TypeScript reference
+  encodes them. Cross-language byte-exactness is the conformance contract,
+  not a hope: golden vectors measure both directions.
+- **fabric crypto** — the sealing, signing and canonicalization primitives
+  (ed25519 manifest verification, HTTP provenance signing, vault wire
+  formats) every secured channel is built from.
+- **nav tree algebra** — the recursive navigation tree operations the
+  derivation layer composes.
+- **shared contract types** — the small vocabulary types the upper layers
+  never redefine.
+
+## Why you almost never call it directly
+
+A brick author writes entities and services; the SDK and DAL translate those
+declarations into wire traffic. At that point ext-json and the crypto
+primitives are already involved — invisibly, because the wire format is the
+platform's concern, not yours. You reach for this library directly in exactly
+one situation: **you are implementing a consumer outside the brick model** —
+a probe, an integration script, a test harness — that must speak to the
+fabric in its own codec. In that case the guarantee this library gives you is
+the only one that matters: what you encode here decodes identically in
+TypeScript, Python, C# and Rust — measured, not promised.
+
+## The conformance contract
+
+Every primitive in this library is pinned by language-neutral golden vectors
+in `primebrick-v3-fabric-spec`: the TypeScript reference extraction is the
+truth, and this implementation is measured byte-for-byte against it. When
+you depend on the released library, you inherit that measurement — the wire
+you speak is the wire the platform speaks.
