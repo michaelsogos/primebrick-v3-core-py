@@ -72,13 +72,13 @@ field_validation — the single source of truth for entity FIELD
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `check_entity_fields` | `(meta: Mapping[str, Any], entity: Mapping[str, Any], *, partial: bool = False, existing: Mapping[str, Any] | None = None) -> list[dict[str, str]]` | Validate a wire entity object against `meta.columns` — mirror of |
-| `check_field_value` | `(col: Mapping[str, Any], value: Any, path: str | None = None) -> list[dict[str, str]]` | Validate one column's wire value (JSON fields already parsed). |
+| `check_entity_fields` | `(meta: Mapping[str, Any], entity: Mapping[str, Any], *, partial: bool = False, existing: Mapping[str, Any] &#124; None = None) -> list[dict[str, str]]` | Validate a wire entity object against `meta.columns` — mirror of |
+| `check_field_value` | `(col: Mapping[str, Any], value: Any, path: str &#124; None = None) -> list[dict[str, str]]` | Validate one column's wire value (JSON fields already parsed). |
 | `field_issue` | `(path: str, code: str, message: str) -> dict[str, str]` | One wire-validation issue — the plain-dict shape the SDK serializes |
 | `is_valid_schedule_spec` | `(raw: Any) -> bool` |  |
 | `json_schema_check` | `(value: Any, schema: Mapping[str, Any], path: str = '') -> list[dict[str, str]]` |  |
-| `parse_sequence_directive` | `(raw: Any) -> dict | None` |  |
-| `schedule_spec_error` | `(raw: Any) -> str | None` | `schedule_spec` grammar: `@every <n>[smhd]` (&#62;= MIN_SCHEDULE_INTERVAL_MS), |
+| `parse_sequence_directive` | `(raw: Any) -> dict &#124; None` |  |
+| `schedule_spec_error` | `(raw: Any) -> str &#124; None` | `schedule_spec` grammar: `@every <n>[smhd]` (&#62;= MIN_SCHEDULE_INTERVAL_MS), |
 
 ## `primebrick_core.logger`
 
@@ -86,10 +86,10 @@ logger — python mirror of primebrick-v3-core/src/logger.ts.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `default_write` | `(entry: dict, identity: dict | None = None) -> None` |  |
-| `emit` | `(level: str, msg: str, meta: dict | None = None) -> None` |  |
+| `default_write` | `(entry: dict, identity: dict &#124; None = None) -> None` |  |
+| `emit` | `(level: str, msg: str, meta: dict &#124; None = None) -> None` |  |
 | `set_core_log_transport` | `(t) -> None` | Install the host transport. First non-null install replays the backlog |
-| `wire_core_console_transport` | `(identity: dict | None = None) -> None` | Wire the core transport to the console floor — host runtimes without |
+| `wire_core_console_transport` | `(identity: dict &#124; None = None) -> None` | Wire the core transport to the console floor — host runtimes without |
 
 ## `primebrick_core.nav_tree`
 
@@ -111,7 +111,7 @@ numeric_kind — the single kind-resolution mapping for numeric columns
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `numeric_kind_of` | `(col: Mapping[str, Any]) -> str | None` |  |
+| `numeric_kind_of` | `(col: Mapping[str, Any]) -> str &#124; None` |  |
 
 ## `primebrick_core.reason_graph`
 
