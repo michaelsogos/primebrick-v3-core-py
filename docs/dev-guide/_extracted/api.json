@@ -1,0 +1,416 @@
+{
+  "extractor": "tools/extract_api_docs.py — stdlib inspect runtime introspection",
+  "package": "primebrick-core",
+  "version": "0.1.0",
+  "modules": [
+    {
+      "name": "primebrick_core",
+      "docstring": "primebrick-core — Python implementation of the Primebrick core contracts.\n\nConformance is measured against primebrick-v3-fabric-spec golden vectors,\nnever assumed. See AGENTS.md for the hard invariants.",
+      "symbols": []
+    },
+    {
+      "name": "primebrick_core.ext_json",
+      "docstring": "ext_json.py — Primebrick ext-json wire codec (python implementation).\n\nContract: primebrick-v3-fabric-spec `spec/ext-json.md` v0.1.0, measured against\n`golden/ext-json/vectors.json` (20 ser + 15 des + 10 neg canonical cases).\nImplemented FROM THE CONTRACT and the divergence chapters\n(`registry/divergence/integers-and-bigint.md`, `object-key-order.md`) —\nnever transliterated from the TypeScript fixtures.\n\nHard contract points encoded here:\n\n- Every integer-valued JSON number token materializes as int (python's\n  arbitrary-precision integer IS the bigint analog) with exact digits at any\n  length. Exponent/decimal-point forms become int only when integer-valued\n  within the IEEE-754 safe domain (spec §4.1); outside that domain the\n  behavior is unspecified in v0.1.0 — this implementation degrades to float\n  (documented choice, never digit approximation of plain integer tokens).\n- Serialization emits bare number tokens — no markers, no string quoting,\n  no type wrappers (spec §5, divergence chapter: bare-number encoding).\n- Object key order is significant in both directions: python dicts preserve\n  insertion order by language guarantee (3.7+), so the natural mapping is\n  conforming — as long as nothing ever re-sorts. `sort_keys` is never used.\n- Strict rejection with the contractual error taxonomy: every validation\n  error carries the `ext-json:` marker and the exact message bodies the\n  golden vectors capture (positions included — contractual at the golden\n  positions per spec §6.2).\n- The RFC7807 problem-details exception is shape-scoped and exactly one:\n  inside an object carrying type/title/detail as strings, an integer\n  `status` materializes as RFC7807StatusInt — an int subclass that behaves\n  as a plain int in every userland operation but stays distinguishable at\n  the codec boundary, because python has no number|bigint type split and\n  the distinction exists only for cross-language contract observability.",
+      "symbols": [
+        {
+          "name": "ExtJsonError",
+          "kind": "class",
+          "signature": "",
+          "docstring": "Strict-validation failure. str() carries the contractual text starting\nwith the `ext-json:` marker — the part the conformance harness matches.\nAny engine-style prefix is irrelevant by contract (spec §6.2).",
+          "members": []
+        },
+        {
+          "name": "RFC7807StatusInt",
+          "kind": "class",
+          "signature": "",
+          "docstring": "An integer `status` inside an RFC7807 problem-details shape (spec §7).\n\nPython has no number|bigint distinction — int is arbitrary-precision — so\nthis subclass exists purely to keep the contract boundary observable: it\nbehaves exactly like int in userland (arithmetic, equality, ordering)\nwhile remaining isinstance-distinguishable for the codec/testee. It is\nnever serialized differently: the wire token is the same bare number in\nboth directions by contract.",
+          "members": []
+        },
+        {
+          "name": "dumps",
+          "kind": "function",
+          "signature": "(value) -> 'str'",
+          "docstring": "Serialize to compact ext-json wire text (spec §5, §3).",
+          "members": []
+        },
+        {
+          "name": "loads",
+          "kind": "function",
+          "signature": "(text: 'str')",
+          "docstring": "Parse ext-json wire text strictly (spec §4, §6). Raises ExtJsonError\ncarrying the contractual error taxonomy on any violation.",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.fabric_crypto",
+      "docstring": "fabric_crypto.py — Primebrick fabric crypto envelope (python implementation).\n\nContract: primebrick-v3-fabric-spec `golden/crypto/vectors.json` — the surface\nis self-describing in the vector metadata (no prose spec exists yet — honest\ngap ledgered in the python plan §13.6):\n\n  algorithm   — AES-256-GCM, iv 12B, tag 16B appended to ciphertext;\n                key = HMAC-SHA256(partA, f\"{partB}:{generation}\")\n  wire_format — ext-json {\"enc\":1,\"gen\":N,\"iv\":b64url(12B),\"data\":b64url(ct||tag)}\n  plaintext   — extJsonStringify({\"p\": payload, \"h\": headers})\n\nImplemented FROM THE CONTRACT and the divergence chapter\n`registry/divergence/crypto-primitives.md` — never transliterated from the\nTypeScript fixtures.\n\nHard contract points encoded here:\n\n- base64url is UNPADDED on the wire (chapter trap: python urlsafe_b64encode\n  emits '=' padding — stripped on encode, restored on decode). A one-character\n  difference is a byte-level conformance failure.\n- Wire shape key order is significant: enc, gen, iv, data — the ext-json\n  codec preserves insertion order, so the envelope is BUILT in that order.\n- Fail-closed always: tampering, wrong keys and unknown generations raise —\n  a message that cannot be authenticated never silently degrades. Error texts\n  carry the contractual codes MESSAGE_INTEGRITY_VIOLATION and\n  MESSAGE_KEY_GENERATION_UNKNOWN.\n- Key resolution is dependency-injected: the caller supplies the resolver\n  (production: KMS/Vault-backed; testee: fixture map). The envelope code\n  never fetches keys on its own.\n\nDependency note: `cryptography` is the pre-ratified python crypto dependency\n(chapter crypto-primitives.md, pinned 51.0.1 per fixed-versioning doctrine).",
+      "symbols": [
+        {
+          "name": "CryptoError",
+          "kind": "class",
+          "signature": "",
+          "docstring": "Crypto contract failure. str() carries the contractual error code —\nthe conformance harness matches it as a substring.",
+          "members": []
+        },
+        {
+          "name": "OpenedEnvelope",
+          "kind": "class",
+          "signature": "(payload: object, headers: object)",
+          "docstring": "Result of a successful open: payload + headers, the two members of the\next-json plaintext shape {\"p\", \"h\"}. Named fields, never positional\nguessing — mirroring the reference contract.",
+          "members": []
+        },
+        {
+          "name": "derive_message_key",
+          "kind": "function",
+          "signature": "(part_a: 'str', part_b: 'str', generation: 'int') -> 'bytes'",
+          "docstring": "key = HMAC-SHA256(partA, f\"{partB}:{generation}\") — deterministic per\ngeneration, 32 bytes. Contract-verbatim construction from the vector\nmetadata; conformance-proven against derive/gen-1, gen-2, gen-100.",
+          "members": []
+        },
+        {
+          "name": "open_envelope",
+          "kind": "function",
+          "signature": "(envelope: 'dict', resolve_key: 'Callable[[int], Optional[bytes]]') -> 'OpenedEnvelope'",
+          "docstring": "Authenticate and decrypt a wire-shaped envelope. Fail-closed always:\n\n- generation with no resolvable key → MESSAGE_KEY_GENERATION_UNKNOWN\n- wrong key / tampered ciphertext or tag → MESSAGE_INTEGRITY_VIOLATION\n- malformed envelope shape → MESSAGE_INTEGRITY_VIOLATION (a malformed\n  envelope is indistinguishable from a tampered one — never trusted)\n\nresolve_key is dependency-injected: the caller decides where keys live.\nReturns the parsed plaintext split as OpenedEnvelope(payload, headers);\nplaintext parsing uses the ext-json codec — the caller re-serializes\nwith the same codec for byte-exact round-trips.",
+          "members": []
+        },
+        {
+          "name": "seal_envelope",
+          "kind": "function",
+          "signature": "(key: 'bytes', generation: 'int', plaintext: 'bytes', iv: 'bytes') -> 'dict'",
+          "docstring": "Encrypt plaintext bytes with AES-256-GCM and return the wire-shaped\nenvelope dict — keys inserted in contractual wire order (enc, gen, iv,\ndata); the ext-json codec preserves that order byte-exactly.\n\ncryptography's AESGCM.encrypt returns ciphertext||tag concatenated —\nthe exact contract construction, verified empirically (len = pt + 16).",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.field_crypto",
+      "docstring": "Field ciphertext — the frozen `enc:v1` FLE envelope: grammar + crypto ops.\n\nMirror of the reference pair — core/field-ciphertext.ts (pure-data grammar)\nand dal-pg/crypto/field-seal.ts (seal/open) — merged into one module per the\npython placement precedent (fabric_crypto.py: crypto ops live in core-py,\nthe cryptography library being environment-neutral pure pip).\n\nContract (feature-field-security-fle piece 7.7, field-security.mdx:70-97):\n- format FROZEN: `enc:v1:<subject>:<base64url(iv‖ct‖tag)>` — every ciphertext\n  ever written carries this shape; the grammar can never drift.\n- AES-256-GCM, 32-byte DEK, random 12-byte iv per seal — the same plaintext\n  sealed twice never yields the same ciphertext.\n- the subject (the row's uuid) is embedded in the envelope AND bound into\n  the GCM additional-authenticated-data: a transplanted ciphertext fails\n  authentication even under a hypothetically correct key.\n- authentication failure is NEVER a wrong plaintext: opening rejects with\n  FieldIntegrityViolationError.\n- null is never a seal input (no value → no ciphertext, handled by the\n  write path before this layer); empty string is a legitimate sealable\n  value.",
+      "symbols": [
+        {
+          "name": "FieldCiphertextFormatError",
+          "kind": "class",
+          "signature": "",
+          "docstring": "The input claims the `enc:` shape but violates the format grammar.",
+          "members": []
+        },
+        {
+          "name": "FieldIntegrityViolationError",
+          "kind": "class",
+          "signature": "",
+          "docstring": "The ciphertext failed GCM authentication — tampered, foreign, opened\nwith the wrong key, or transplanted under a different subject. NEVER a\nwrong plaintext: rejection is the contract.",
+          "members": []
+        },
+        {
+          "name": "build_field_ciphertext",
+          "kind": "function",
+          "signature": "(subject: 'str', payload: 'str') -> 'str'",
+          "docstring": "Compose the frozen envelope shape from its segments — the inverse of\nparse, for producers that already hold ciphertext bytes.",
+          "members": []
+        },
+        {
+          "name": "is_field_ciphertext",
+          "kind": "function",
+          "signature": "(value: 'object') -> 'bool'",
+          "docstring": "Type guard — the value is a well-formed v1 field ciphertext.",
+          "members": []
+        },
+        {
+          "name": "open_field_value",
+          "kind": "function",
+          "signature": "(dek: 'bytes', value: 'str') -> 'str'",
+          "docstring": "Open a sealed field value. The envelope's own subject segment is\nbound into the GCM AAD — a transplanted or tampered subject\nself-defeats. Authentication failure ALWAYS raises\nFieldIntegrityViolationError.",
+          "members": []
+        },
+        {
+          "name": "parse_field_ciphertext",
+          "kind": "function",
+          "signature": "(value: 'str') -> 'tuple[str, str]'",
+          "docstring": "Parse a ciphertext value into (subject, payload) segments.\nRaises FieldCiphertextFormatError on malformed input.",
+          "members": []
+        },
+        {
+          "name": "seal_field_value",
+          "kind": "function",
+          "signature": "(dek: 'bytes', subject: 'str', plaintext: 'str') -> 'str'",
+          "docstring": "Seal a plaintext field value under the subject's DEK. Random 12-byte\niv per seal — the same plaintext+key never yields the same ciphertext\ntwice. Synchronous single path — never a coroutine, mirroring the\nbenchmark-ratified sync binding of the reference.",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.field_validation",
+      "docstring": "field_validation — the single source of truth for entity FIELD\nvalidation rules (python port of primebrick-v3-core/src/field-validation.ts).\n\nThe complete value-level machine: `check_field_value` (per-column type\ncoherence, format vocabulary, numeric exactness, json_schema embedding,\nsequence directives), `check_entity_fields` (entity-level composition —\nrequired/managed/immutable/write_once/pair-atomicity), `json_schema_check`\n(the portable schema subset). The W-IANA presence/pair subset is preserved\nverbatim inside the completed machine — same rules, same order.\n\nByte-parity notes the python reality forces explicit (ledgered, never\nsilent):\n\n  - JS string `.length` counts UTF-16 CODE UNITS — python len() counts code\n    points. max_length/min_length/pattern-adjacent length checks use\n    `_js_strlen` (encode utf-16-le) so an astral-plane character counts 2\n    exactly like the reference.\n  - python `bool` is a subclass of `int` — JS `typeof` never confuses them.\n    Every numeric/integer gate excludes bool explicitly FIRST.\n  - bigint materializes as python int — the arbitrary-precision integer IS\n    the native type; the reference's Number() conversion step is a no-op\n    here by construction.\n  - decimal exactness is stdlib decimal.Decimal — the semantics the\n    reference reaches through @primebrick/decimal is native in python.\n  - `isDateTime` mirrors the ISO/RFC3339-parseable branch of the JS Date\n    grammar. The JS-lenient month-name forms (\"15 march 2026\") are an\n    implementation-defined grammar even across JS runtimes — diverged\n    deliberately, ledgered in the wave plan (never contract: the vectors\n    carry only universally-agreeing cases).\n  - `new URL()` acceptance is emulated with a scheme+authority structural\n    check — the WHATWG grammar's exotica are ledgered fringe.",
+      "symbols": [
+        {
+          "name": "check_entity_fields",
+          "kind": "function",
+          "signature": "(meta: 'Mapping[str, Any]', entity: 'Mapping[str, Any]', *, partial: 'bool' = False, existing: 'Mapping[str, Any] | None' = None) -> 'list[dict[str, str]]'",
+          "docstring": "Validate a wire entity object against `meta.columns` — mirror of\ncheckEntityFields (field-validation.ts).\n\nRequired = `nullable is False` AND client-writable: `audited` columns,\n`meta.uid` (server-generated identity), `managed` columns (server-filled\nkeys), `kind calculated/virtual` (server-computed read projections),\nseq-bound and db_default columns (the write completes by construction)\nare system-managed — an absent one is NOT a violation. A PRESENT empty\nvalue still fails `nullable is False` — clients must not send managed\nfields at all. Presence semantics are the reference contract verbatim:\nKEY presence, never value-nullness. Unknown entity keys are ignored.",
+          "members": []
+        },
+        {
+          "name": "check_field_value",
+          "kind": "function",
+          "signature": "(col: 'Mapping[str, Any]', value: 'Any', path: 'str | None' = None) -> 'list[dict[str, str]]'",
+          "docstring": "Validate one column's wire value (JSON fields already parsed).\n`required` handled by the caller (check_entity_fields).",
+          "members": []
+        },
+        {
+          "name": "field_issue",
+          "kind": "function",
+          "signature": "(path: 'str', code: 'str', message: 'str') -> 'dict[str, str]'",
+          "docstring": "One wire-validation issue — the plain-dict shape the SDK serializes\ninto ValidationError.extra.issues (path/code/message, never more).",
+          "members": []
+        },
+        {
+          "name": "is_valid_schedule_spec",
+          "kind": "function",
+          "signature": "(raw: 'Any') -> 'bool'",
+          "docstring": "",
+          "members": []
+        },
+        {
+          "name": "json_schema_check",
+          "kind": "function",
+          "signature": "(value: 'Any', schema: 'Mapping[str, Any]', path: 'str' = '') -> 'list[dict[str, str]]'",
+          "docstring": "",
+          "members": []
+        },
+        {
+          "name": "parse_sequence_directive",
+          "kind": "function",
+          "signature": "(raw: 'Any') -> 'dict | None'",
+          "docstring": "",
+          "members": []
+        },
+        {
+          "name": "schedule_spec_error",
+          "kind": "function",
+          "signature": "(raw: 'Any') -> 'str | None'",
+          "docstring": "`schedule_spec` grammar: `@every <n>[smhd]` (>= MIN_SCHEDULE_INTERVAL_MS),\n`@at <RFC3339>` or a 5-field cron. Returns \"invalid\" | \"below_min_interval\"\n| None — the floor gets its own key so the form can say WHY, not just THAT.",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.logger",
+      "docstring": "logger — python mirror of primebrick-v3-core/src/logger.ts.\n\nThe shared logging floor for every primebrick python library: environment-\nneutral, byte-comparable formatting to the TS reference (measured contract,\nfabric-spec logger-format surface). Transport hook + bounded pre-wire\nbuffer-and-replay exactly as the reference: library diagnostics often fire\nbefore the host booted far enough to wire the transport — they are held and\nreplayed through the host pipeline at first wiring, in order.",
+      "symbols": [
+        {
+          "name": "default_write",
+          "kind": "function",
+          "signature": "(entry: dict, identity: dict | None = None) -> None",
+          "docstring": "",
+          "members": []
+        },
+        {
+          "name": "emit",
+          "kind": "function",
+          "signature": "(level: str, msg: str, meta: dict | None = None) -> None",
+          "docstring": "",
+          "members": []
+        },
+        {
+          "name": "set_core_log_transport",
+          "kind": "function",
+          "signature": "(t) -> None",
+          "docstring": "Install the host transport. First non-null install replays the backlog\nin emission order; null detaches and drops the backlog (test isolation).",
+          "members": []
+        },
+        {
+          "name": "wire_core_console_transport",
+          "kind": "function",
+          "signature": "(identity: dict | None = None) -> None",
+          "docstring": "Wire the core transport to the console floor — host runtimes without\ntheir own pipeline yet call this once at boot.",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.nav_tree",
+      "docstring": "nav_tree — the pure tree algebra over module nav nodes (mirror of\n`@primebrick/core` nav-tree.ts). Port scope: exactly what the sdk nav\nderivation consumes — the kind guards and `upsert_nav_leaf`. The remaining\nalgebra (filter/sort/flatten/default resolution) is BE/FE territory in the\nreference architecture and grows here only when a measured python consumer\nneeds it — never ahead of a contract surface.\n\nFidelity rules that are contract, not style:\n- inputs are never mutated — new lists/dicts are returned along changed paths\n- object key insertion order mirrors the TS object-literal order byte-for-byte\n  (the conformance comparison is key-order sensitive)\n- error messages are byte-exact the reference text — they are measured\n  golden output, em-dashes included",
+      "symbols": [
+        {
+          "name": "NavTreeError",
+          "kind": "class",
+          "signature": "",
+          "docstring": "Construction error of the nav tree algebra — carries js_name so the\nconformance testee formats it exactly like the reference `Error:` prefix.",
+          "members": []
+        },
+        {
+          "name": "is_nav_group",
+          "kind": "function",
+          "signature": "(node)",
+          "docstring": "Discrimination is the `kind` field, never children sniffing.",
+          "members": []
+        },
+        {
+          "name": "is_nav_leaf",
+          "kind": "function",
+          "signature": "(node)",
+          "docstring": "A leaf is any node that is not a group — absent kind or explicit 'leaf'.",
+          "members": []
+        },
+        {
+          "name": "upsert_nav_leaf",
+          "kind": "function",
+          "signature": "(nodes, leaf, opts)",
+          "docstring": "Mirror of upsertNavLeaf (nav-tree.ts):\n1 — in-place merge anywhere in the tree (depth-first, first href match,\n    caller-injected merge policy);\n2 — insert at the fallback group_path, materializing missing groups\n    through the caller-owned factory (core never invents label conventions);\nthrows loud when a group path segment collides with a leaf, and when a\ngroup is missing with no factory provided.",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.numeric_kind",
+      "docstring": "numeric_kind — the single kind-resolution mapping for numeric columns\n(python port of primebrick-v3-core/src/numeric-kind.ts, verbatim semantics).\n\nConsumed by the field-validation numeric gate — ONE mapping for every\nsurface so a column can never validate as `number` on the form and\n`decimal` on the wire.\n\nKinds:\n  - \"bigint\"  — int8 semantics: integer digits only.\n  - \"number\"  — IEEE-double semantics (float/int4/int2/real).\n  - \"decimal\" — exact base-10; pg `numeric` and `format:\"money\"` land here.\n    The python port compares through stdlib decimal.Decimal — the exactness\n    the reference reaches through @primebrick/decimal is native here.\n\n`pg_type` vocabulary: canonical pg names (`int2`/`int4`/`int8`/`float4`/\n`float8`/`numeric`, possibly parameterized `numeric(p,s)`) AND standard SQL\nspellings (`smallint`/`integer`/`bigint`/`real`/`double precision`/\n`decimal`) fold onto the same kind — the match is prefix-based so\nparameterized spellings resolve too.\n\nReturns None for non-numeric columns — callers gate on it instead of\nre-deriving the predicate.",
+      "symbols": [
+        {
+          "name": "numeric_kind_of",
+          "kind": "function",
+          "signature": "(col: 'Mapping[str, Any]') -> 'str | None'",
+          "docstring": "",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.reason_graph",
+      "docstring": "reason_graph — python port of the fabric reason-graph evaluation engine\n(primebrick-v3-core/src/reason-graph.ts), the ONE pure contract shared by the\nFE merged-dialog decision and the write-path enforcement.\n\nA reason-bound column auto-derives a graph whose ROWS ARE the graph: the\nengine never builds a graph object — it evaluates the rows directly in\n`sort` order (sort IS the precedence), short-circuits at the first active\nrow whose condition matches the destination record, and always terminates\nin a defined default (switch-inspired: a null condition is the\nuser-configurable catch-all; no match at all is the implicit null default,\nso a freshly deployed empty graph breaks nothing).\n\nEnvironment-neutral, no I/O: callers pass the rows and the destination\nrecord; the vocabulary rows are passed in as active uuid lists so the\nengine stays pure and identical on both sides of the wire.\n\nVerdict shapes (plain dicts — the python mirror of the TS discriminated\nunion, kind-first exactly like the reference wire shapes):\n  {\"kind\": \"none\"}                      — no reason asked nor written\n  {\"kind\": \"fixed\", \"reason\": uuid}     — written point-blank, no dialog\n  {\"kind\": \"ask\", \"options\": [uuid…]}   — the dialog offers exactly these",
+      "symbols": [
+        {
+          "name": "evaluate_condition",
+          "kind": "function",
+          "signature": "(cond, record)",
+          "docstring": "The per-operator predicate. SQL-honest null semantics: a nullish\nfield value only matches the null-test operators — every comparison\nagainst null is unknown, hence false. IS NULL/IS NOT NULL take no value.",
+          "members": []
+        },
+        {
+          "name": "match_reason_graph_row",
+          "kind": "function",
+          "signature": "(rows, record)",
+          "docstring": "First-match row selection: active rows only (soft-deleted rows are\ninert — they never protect nor match), walked in `sort` order,\nshort-circuit at the first whose condition matches — a null condition\nmatches everything (the catch-all). Returns None when nothing matches\n(the implicit default).",
+          "members": []
+        },
+        {
+          "name": "resolve_reason_verdict",
+          "kind": "function",
+          "signature": "(matched, active_reason_uuids)",
+          "docstring": "The verdict for a matched row given the ACTIVE vocabulary uuids.\nAnti-deadlock fallback: an ask whose effective option set is empty\ndegrades to none — unreachable through validated writes (orphan\nprotection keeps every wired path fed), but a path restored after its\nreasons were deleted can land here, and the protected operation must\nnever deadlock because of it.",
+          "members": []
+        }
+      ]
+    },
+    {
+      "name": "primebrick_core.sequence",
+      "docstring": "Sequence pattern engine — the python mirror of core/sequence.ts, the ONE\ngenerator shared by ad-hoc (runtime) and persisted (counter-in-DB) sequences.\nString interpolation NEVER happens in SQL: the database only escrows integer\ncounters; this module turns {pattern, counter, step} into rendered codes,\nidentically for every consumer (same function → no drift).\n\nGrammar (closed) — byte-mirror of the reference:\n\n  segment   := literal | counter | dateToken | timeToken | partition\n  counter   := \"{seq}\" | \"{seq:\" width \"}\"     — exactly ONE per pattern\n  dateToken := \"{yyyy}\" | \"{yy}\" | \"{MM}\" | \"{dd}\" | \"{q}\"\n  timeToken := \"{HH}\" | \"{hh}\" | \"{mm}\" | \"{ss}\" — at most once each\n  partition := \"{sez}\" | \"{sez2}\" | \"{sez3}\"   — up to 3, any position\n  literal   := any chars except unescaped braces; \"{{\"→\"{\", \"}}\"→\"}\"\n\nInvariants mirrored verbatim: exactly one counter slot; width is a MIN-width\nzero-pad never a max; date tokens scope the counter period by the finest\ntoken; time tokens are cosmetic never scoping; case IS the grammar; the two\nperiod axes are orthogonal; step is non-zero signed; counters are bigint end\nto end (python int is arbitrary-precision — the natural mirror).",
+      "symbols": [
+        {
+          "name": "derive_period_key",
+          "kind": "function",
+          "signature": "(kind, at, tz=None)",
+          "docstring": "Mirror of derivePeriodKey — the counter-identity key for period_kind\nat the business date `at`; '' for period-free patterns.",
+          "members": []
+        },
+        {
+          "name": "derive_period_label",
+          "kind": "function",
+          "signature": "(current, every)",
+          "docstring": "Advance a row-owned period label by one revive_every interval —\nparse-and-preserve: the CURRENT value's shape decides the render, never\na declared format. 2026→2027, 26→27, 2026-Q1→2026-Q2 (or 2027-Q1 by\nyear unit), 2026-03→2026-04, 2026-W14→2026-W15, 2026-03-16→2026-03-17.\n\nCompatibility rule: the unit must not be FINER than the label's\ngranularity — '1 month' on 2026 cannot render (raise); '1 year' on\n2026-03 renders 2027-03. A bare 2-digit label is YY under a year unit,\nMM under a month unit — anything else is a construction error. Raises\non unparseable values: create-time validation calls this same function\nso a reviving row can never be built with an un-incrementable slot.\nMirror of derivePeriodLabel.",
+          "members": []
+        },
+        {
+          "name": "parse_grace_spec",
+          "kind": "function",
+          "signature": "(text)",
+          "docstring": "`revive_grace` spec — 'N unit' offset or 'until <RFC3339>' pin.",
+          "members": []
+        },
+        {
+          "name": "parse_revive_interval",
+          "kind": "function",
+          "signature": "(text)",
+          "docstring": "Parse a 'N unit' revive interval — None on anything outside the\nclosed format (validators turn None into the construction error).",
+          "members": []
+        },
+        {
+          "name": "parse_revive_spec",
+          "kind": "function",
+          "signature": "(text)",
+          "docstring": "`revive_every` spec — 'N unit' cadence or 'at <RFC3339>' pin.\nReturns {\"kind\":\"interval\",\"count\",\"unit\"} or {\"kind\":\"at\",\"at\"} or None.",
+          "members": []
+        },
+        {
+          "name": "parse_sequence_directive",
+          "kind": "function",
+          "signature": "(raw)",
+          "docstring": "Mirror of parseSequenceDirective (field-validation.ts:269) — the ONLY\naccepted wire shape for a sequence-bound column. Returns the parsed\ndirective or None (shape/decl violation — the caller emits the typed\nrefusal). A literal value is never writable: the write path resolves the\ndirective in-transaction. Three forms:\n\n  {\"seq\": \"<uuid>\"}                        select by uuid\n  {\"seq\": {\"uuid\": \"…\", …ctx}}             explicit object form\n  {\"seq\": {\"pattern\",\"step\",\"start\",…}}    on-the-fly definition\n\nctx keys sez/sez2/sez3/at ride both object forms. python int is the\nnatural bigint mirror — bools are rejected (never ints).",
+          "members": []
+        },
+        {
+          "name": "parse_sequence_pattern",
+          "kind": "function",
+          "signature": "(source)",
+          "docstring": "Mirror of parseSequencePattern — the construction gate: anything\noutside the closed grammar raises ValueError with the byte-exact\nreference message, so an invalid pattern can never be persisted on a\nsequence row nor accepted on the wire.",
+          "members": []
+        },
+        {
+          "name": "render_sequence_range",
+          "kind": "function",
+          "signature": "(pattern, first, step, count, at, tz=None, partitions=None)",
+          "docstring": "Mirror of renderSequenceRange — codes[i] = render(first + i*step).\nTHE shared function: forecast display and in-transaction assignment use\nthe same code path. count == 0 → [].",
+          "members": []
+        },
+        {
+          "name": "render_sequence_value",
+          "kind": "function",
+          "signature": "(pattern, counter, at, tz=None, partitions=None)",
+          "docstring": "Mirror of renderSequenceValue — interpolate ONE code. `at` is the\nbusiness date (never ambient); partitions carry the sezionale slots.",
+          "members": []
+        },
+        {
+          "name": "revive_add_interval",
+          "kind": "function",
+          "signature": "(at, interval, tz=None)",
+          "docstring": "Add a 'N unit' interval to `at` on the WALL calendar of `tz` (grace\narithmetic — DST-safe, the wall clock owns the semantics; '1 day' after\na DST-jump boundary still lands on the next local midnight, not +24h\ninto the wrong offset). `at` is an instant; the interval walks its\nzoned wall time forward, then converts back. Mirror of reviveAddInterval.",
+          "members": []
+        },
+        {
+          "name": "revive_advance_spec",
+          "kind": "function",
+          "signature": "(every, period_kind)",
+          "docstring": "The interval a successor's sez label advances by — the authored\ninterval itself, or '1 <period_kind>' under an 'at' pin (the pattern's\nown grain is the natural advance — '26'→'27' under a yearly pattern).\nNone when the spec is unparseable or 'at' meets a period-free pattern\n(no grain to advance).",
+          "members": []
+        },
+        {
+          "name": "revive_expire_at",
+          "kind": "function",
+          "signature": "(at, every, tz=None)",
+          "docstring": "The calendar-anchored expiry instant for a reviving row — the first\nperiod boundary strictly after `at` in the row's timezone: start of the\ncurrent period (midnight today / ISO-week Monday / 1st-of-month /\nquarter start / Jan-1) + count units. '15 days' is day-aligned rolling\nfrom today's local midnight; '1 year' created Mar-15-2026 expires\nJan-1-2027 00:00 local. This is the successor's default_from — the\nat-axis boundary. Mirror of reviveExpireAt.",
+          "members": []
+        },
+        {
+          "name": "sequence_partition_key",
+          "kind": "function",
+          "signature": "(pattern, partitions)",
+          "docstring": "Mirror of sequencePartitionKey — the FIXED 3-slot tuple joined with\nUS (\\x1f): unused slots empty, so a {sez3}-only pattern can never\ncollide with a {sez}-only one — the slot position IS the identity.",
+          "members": []
+        },
+        {
+          "name": "valid_iana_tz",
+          "kind": "function",
+          "signature": "(tz)",
+          "docstring": "Mirror of the Intl.DateTimeFormat(timeZone:) construction probe —\ninvalid IANA zones raise at declaration/parse time, never at render.",
+          "members": []
+        },
+        {
+          "name": "validate_sequence_partitions",
+          "kind": "function",
+          "signature": "(pattern, partitions)",
+          "docstring": "Mirror of validateSequencePartitions — every used token requires its\nfield; unused slots must NOT be supplied (a sez the pattern ignores\nwould silently mis-key the counter).",
+          "members": []
+        }
+      ]
+    }
+  ]
+}
