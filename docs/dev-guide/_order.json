@@ -1,5 +1,6 @@
 {
   "pages": [
-    "getting-started"
+    "getting-started",
+    "api-reference"
   ]
 }
