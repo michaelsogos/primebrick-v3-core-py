@@ -11,6 +11,21 @@ from the stdlib-inspect extraction. This page is regenerated from
 `docs/dev-guide/_extracted/api.json` by `python tools/extract_api_docs.py` —
 do not edit by hand.
 
+## `primebrick_core.ed25519`
+
+ed25519.py — Primebrick ed25519 signature primitives (python implementation).
+
+### `Ed25519InputError(code: str, message: str) -> None`
+
+Malformed input length — the message carries the stable machine code (ED25519_INVALID_*_LENGTH) which is the contractual part.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `derive_public` | `(seed: bytes) -> bytes` | Raw 32-byte public key derived from a raw 32-byte seed. |
+| `fingerprint_hex` | `(pub: bytes) -> str` | The operator-facing fingerprint: lowercase hex SHA-256 of the raw |
+| `sign` | `(seed: bytes, message: bytes) -> bytes` | Deterministic RFC 8032 signature — 64 bytes, same input always yields |
+| `verify` | `(pub: bytes, message: bytes, sig: bytes) -> bool` | Boolean False on ANY mismatch (tampered message, tampered signature, |
+
 ## `primebrick_core.ext_json`
 
 ext_json.py — Primebrick ext-json wire codec (python implementation).
@@ -36,7 +51,7 @@ fabric_crypto.py — Primebrick fabric crypto envelope (python implementation).
 
 Crypto contract failure. str() carries the contractual error code — the conformance harness matches it as a substring.
 
-### `OpenedEnvelope(payload: object, headers: object)`
+### `OpenedEnvelope(payload: ForwardRef('object'), headers: ForwardRef('object'))`
 
 Result of a successful open: payload + headers, the two members of the ext-json plaintext shape &#123;"p", "h"&#125;. Named fields, never positional guessing — mirroring the reference contract.
 
