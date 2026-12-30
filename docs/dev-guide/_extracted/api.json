@@ -9,6 +9,47 @@
       "symbols": []
     },
     {
+      "name": "primebrick_core.ed25519",
+      "docstring": "ed25519.py — Primebrick ed25519 signature primitives (python implementation).\n\nContract: primebrick-v3-fabric-spec `spec/signature-ed25519.md` + golden\ncorpus `golden/signature-ed25519/vectors.json` — the byte-exact reference is\nthe TypeScript implementation `primebrick-v3-sdk/src/crypto/ed25519-web.ts`;\nthis module is measured against the same corpus by the central harness,\nnever transliterated from the fixtures.\n\nHard contract points encoded here:\n\n- seeds are 32 raw bytes, public keys 32 raw bytes, signatures 64 raw bytes;\n  ed25519 is deterministic — same key + same message = same signature,\n  bit for bit, in every language;\n- verify mismatch is boolean False, NEVER an exception — the cryptography\n  library raises InvalidSignature on mismatch, which is an ordinary outcome\n  and is converted to False at this boundary. Exceptions are reserved for\n  malformed input lengths and carry the stable machine codes\n  ED25519_INVALID_SEED_LENGTH / ED25519_INVALID_PUBLIC_KEY_LENGTH /\n  ED25519_INVALID_SIGNATURE_LENGTH;\n- fingerprint = lowercase hex SHA-256 of the raw 32-byte public key — the\n  operator-facing string compared at install time (TOFU).\n\nDependency note: `cryptography` is the pre-ratified python crypto dependency\n(fabric_crypto.py doctrine, pinned 51.0.1 — already present in the dev image,\nmeasured in the arch-module-certification census).",
+      "symbols": [
+        {
+          "name": "Ed25519InputError",
+          "kind": "class",
+          "signature": "(code: 'str', message: 'str') -> 'None'",
+          "docstring": "Malformed input length — the message carries the stable machine code\n(ED25519_INVALID_*_LENGTH) which is the contractual part.",
+          "members": []
+        },
+        {
+          "name": "derive_public",
+          "kind": "function",
+          "signature": "(seed: 'bytes') -> 'bytes'",
+          "docstring": "Raw 32-byte public key derived from a raw 32-byte seed.",
+          "members": []
+        },
+        {
+          "name": "fingerprint_hex",
+          "kind": "function",
+          "signature": "(pub: 'bytes') -> 'str'",
+          "docstring": "The operator-facing fingerprint: lowercase hex SHA-256 of the raw\n32-byte public key — 64 chars, the string compared at install time.",
+          "members": []
+        },
+        {
+          "name": "sign",
+          "kind": "function",
+          "signature": "(seed: 'bytes', message: 'bytes') -> 'bytes'",
+          "docstring": "Deterministic RFC 8032 signature — 64 bytes, same input always yields\nthe same output in every language.",
+          "members": []
+        },
+        {
+          "name": "verify",
+          "kind": "function",
+          "signature": "(pub: 'bytes', message: 'bytes', sig: 'bytes') -> 'bool'",
+          "docstring": "Boolean False on ANY mismatch (tampered message, tampered signature,\nwrong key) — verification failure is an ordinary outcome, never an\nexception. Raises Ed25519InputError only on malformed input lengths.",
+          "members": []
+        }
+      ]
+    },
+    {
       "name": "primebrick_core.ext_json",
       "docstring": "ext_json.py — Primebrick ext-json wire codec (python implementation).\n\nContract: primebrick-v3-fabric-spec `spec/ext-json.md` v0.1.0, measured against\n`golden/ext-json/vectors.json` (20 ser + 15 des + 10 neg canonical cases).\nImplemented FROM THE CONTRACT and the divergence chapters\n(`registry/divergence/integers-and-bigint.md`, `object-key-order.md`) —\nnever transliterated from the TypeScript fixtures.\n\nHard contract points encoded here:\n\n- Every integer-valued JSON number token materializes as int (python's\n  arbitrary-precision integer IS the bigint analog) with exact digits at any\n  length. Exponent/decimal-point forms become int only when integer-valued\n  within the IEEE-754 safe domain (spec §4.1); outside that domain the\n  behavior is unspecified in v0.1.0 — this implementation degrades to float\n  (documented choice, never digit approximation of plain integer tokens).\n- Serialization emits bare number tokens — no markers, no string quoting,\n  no type wrappers (spec §5, divergence chapter: bare-number encoding).\n- Object key order is significant in both directions: python dicts preserve\n  insertion order by language guarantee (3.7+), so the natural mapping is\n  conforming — as long as nothing ever re-sorts. `sort_keys` is never used.\n- Strict rejection with the contractual error taxonomy: every validation\n  error carries the `ext-json:` marker and the exact message bodies the\n  golden vectors capture (positions included — contractual at the golden\n  positions per spec §6.2).\n- The RFC7807 problem-details exception is shape-scoped and exactly one:\n  inside an object carrying type/title/detail as strings, an integer\n  `status` materializes as RFC7807StatusInt — an int subclass that behaves\n  as a plain int in every userland operation but stays distinguishable at\n  the codec boundary, because python has no number|bigint type split and\n  the distinction exists only for cross-language contract observability.",
       "symbols": [
@@ -56,7 +97,7 @@
         {
           "name": "OpenedEnvelope",
           "kind": "class",
-          "signature": "(payload: object, headers: object)",
+          "signature": "(payload: ForwardRef('object'), headers: ForwardRef('object'))",
           "docstring": "Result of a successful open: payload + headers, the two members of the\next-json plaintext shape {\"p\", \"h\"}. Named fields, never positional\nguessing — mirroring the reference contract.",
           "members": []
         },
