@@ -1,0 +1,161 @@
+---
+title: API Reference
+description: Complete API reference for primebrick-core — every public symbol.
+---
+<!-- AUTO-GENERATED:reference -->
+
+# API Reference
+
+Every public symbol from `primebrick-core` (v0.1.0), rendered mechanically
+from the stdlib-inspect extraction. This page is regenerated from
+`docs/dev-guide/_extracted/api.json` by `python tools/extract_api_docs.py` —
+do not edit by hand.
+
+## `primebrick_core.ed25519`
+
+ed25519.py — Primebrick ed25519 signature primitives (python implementation).
+
+### `Ed25519InputError(code: str, message: str) -> None`
+
+Malformed input length — the message carries the stable machine code (ED25519_INVALID_*_LENGTH) which is the contractual part.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `derive_public` | `(seed: bytes) -> bytes` | Raw 32-byte public key derived from a raw 32-byte seed. |
+| `fingerprint_hex` | `(pub: bytes) -> str` | The operator-facing fingerprint: lowercase hex SHA-256 of the raw |
+| `sign` | `(seed: bytes, message: bytes) -> bytes` | Deterministic RFC 8032 signature — 64 bytes, same input always yields |
+| `verify` | `(pub: bytes, message: bytes, sig: bytes) -> bool` | Boolean False on ANY mismatch (tampered message, tampered signature, |
+
+## `primebrick_core.ext_json`
+
+ext_json.py — Primebrick ext-json wire codec (python implementation).
+
+### `ExtJsonError`
+
+Strict-validation failure. str() carries the contractual text starting with the `ext-json:` marker — the part the conformance harness matches. Any engine-style prefix is irrelevant by contract (spec §6.2).
+
+### `RFC7807StatusInt`
+
+An integer `status` inside an RFC7807 problem-details shape (spec §7).
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `dumps` | `(value) -> str` | Serialize to compact ext-json wire text (spec §5, §3). |
+| `loads` | `(text: str)` | Parse ext-json wire text strictly (spec §4, §6). Raises ExtJsonError |
+
+## `primebrick_core.fabric_crypto`
+
+fabric_crypto.py — Primebrick fabric crypto envelope (python implementation).
+
+### `CryptoError`
+
+Crypto contract failure. str() carries the contractual error code — the conformance harness matches it as a substring.
+
+### `OpenedEnvelope(payload: ForwardRef('object'), headers: ForwardRef('object'))`
+
+Result of a successful open: payload + headers, the two members of the ext-json plaintext shape &#123;"p", "h"&#125;. Named fields, never positional guessing — mirroring the reference contract.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `derive_message_key` | `(part_a: str, part_b: str, generation: int) -> bytes` | key = HMAC-SHA256(partA, f"&#123;partB&#125;:&#123;generation&#125;") — deterministic per |
+| `open_envelope` | `(envelope: dict, resolve_key: Callable[[int], Optional[bytes]]) -> OpenedEnvelope` | Authenticate and decrypt a wire-shaped envelope. Fail-closed always: |
+| `seal_envelope` | `(key: bytes, generation: int, plaintext: bytes, iv: bytes) -> dict` | Encrypt plaintext bytes with AES-256-GCM and return the wire-shaped |
+
+## `primebrick_core.field_crypto`
+
+Field ciphertext — the frozen `enc:v1` FLE envelope: grammar + crypto ops.
+
+### `FieldCiphertextFormatError`
+
+The input claims the `enc:` shape but violates the format grammar.
+
+### `FieldIntegrityViolationError`
+
+The ciphertext failed GCM authentication — tampered, foreign, opened with the wrong key, or transplanted under a different subject. NEVER a wrong plaintext: rejection is the contract.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `build_field_ciphertext` | `(subject: str, payload: str) -> str` | Compose the frozen envelope shape from its segments — the inverse of |
+| `is_field_ciphertext` | `(value: object) -> bool` | Type guard — the value is a well-formed v1 field ciphertext. |
+| `open_field_value` | `(dek: bytes, value: str) -> str` | Open a sealed field value. The envelope's own subject segment is |
+| `parse_field_ciphertext` | `(value: str) -> tuple[str, str]` | Parse a ciphertext value into (subject, payload) segments. |
+| `seal_field_value` | `(dek: bytes, subject: str, plaintext: str) -> str` | Seal a plaintext field value under the subject's DEK. Random 12-byte |
+
+## `primebrick_core.field_validation`
+
+field_validation — the single source of truth for entity FIELD
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `check_entity_fields` | `(meta: Mapping[str, Any], entity: Mapping[str, Any], *, partial: bool = False, existing: Mapping[str, Any] \| None = None) -> list[dict[str, str]]` | Validate a wire entity object against `meta.columns` — mirror of |
+| `check_field_value` | `(col: Mapping[str, Any], value: Any, path: str \| None = None) -> list[dict[str, str]]` | Validate one column's wire value (JSON fields already parsed). |
+| `field_issue` | `(path: str, code: str, message: str) -> dict[str, str]` | One wire-validation issue — the plain-dict shape the SDK serializes |
+| `is_valid_schedule_spec` | `(raw: Any) -> bool` |  |
+| `json_schema_check` | `(value: Any, schema: Mapping[str, Any], path: str = '') -> list[dict[str, str]]` |  |
+| `parse_sequence_directive` | `(raw: Any) -> dict \| None` |  |
+| `schedule_spec_error` | `(raw: Any) -> str \| None` | `schedule_spec` grammar: `@every <n>[smhd]` (&#62;= MIN_SCHEDULE_INTERVAL_MS), |
+
+## `primebrick_core.logger`
+
+logger — python mirror of primebrick-v3-core/src/logger.ts.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `default_write` | `(entry: dict, identity: dict \| None = None) -> None` |  |
+| `emit` | `(level: str, msg: str, meta: dict \| None = None) -> None` |  |
+| `set_core_log_transport` | `(t) -> None` | Install the host transport. First non-null install replays the backlog |
+| `wire_core_console_transport` | `(identity: dict \| None = None) -> None` | Wire the core transport to the console floor — host runtimes without |
+
+## `primebrick_core.nav_tree`
+
+nav_tree — the pure tree algebra over module nav nodes (mirror of
+
+### `NavTreeError`
+
+Construction error of the nav tree algebra — carries js_name so the conformance testee formats it exactly like the reference `Error:` prefix.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `is_nav_group` | `(node)` | Discrimination is the `kind` field, never children sniffing. |
+| `is_nav_leaf` | `(node)` | A leaf is any node that is not a group — absent kind or explicit 'leaf'. |
+| `upsert_nav_leaf` | `(nodes, leaf, opts)` | Mirror of upsertNavLeaf (nav-tree.ts): |
+
+## `primebrick_core.numeric_kind`
+
+numeric_kind — the single kind-resolution mapping for numeric columns
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `numeric_kind_of` | `(col: Mapping[str, Any]) -> str \| None` |  |
+
+## `primebrick_core.reason_graph`
+
+reason_graph — python port of the fabric reason-graph evaluation engine
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `evaluate_condition` | `(cond, record)` | The per-operator predicate. SQL-honest null semantics: a nullish |
+| `match_reason_graph_row` | `(rows, record)` | First-match row selection: active rows only (soft-deleted rows are |
+| `resolve_reason_verdict` | `(matched, active_reason_uuids)` | The verdict for a matched row given the ACTIVE vocabulary uuids. |
+
+## `primebrick_core.sequence`
+
+Sequence pattern engine — the python mirror of core/sequence.ts, the ONE
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `derive_period_key` | `(kind, at, tz=None)` | Mirror of derivePeriodKey — the counter-identity key for period_kind |
+| `derive_period_label` | `(current, every)` | Advance a row-owned period label by one revive_every interval — |
+| `parse_grace_spec` | `(text)` | `revive_grace` spec — 'N unit' offset or 'until &#60;RFC3339&#62;' pin. |
+| `parse_revive_interval` | `(text)` | Parse a 'N unit' revive interval — None on anything outside the |
+| `parse_revive_spec` | `(text)` | `revive_every` spec — 'N unit' cadence or 'at &#60;RFC3339&#62;' pin. |
+| `parse_sequence_directive` | `(raw)` | Mirror of parseSequenceDirective (field-validation.ts:269) — the ONLY |
+| `parse_sequence_pattern` | `(source)` | Mirror of parseSequencePattern — the construction gate: anything |
+| `render_sequence_range` | `(pattern, first, step, count, at, tz=None, partitions=None)` | Mirror of renderSequenceRange — codes[i] = render(first + i*step). |
+| `render_sequence_value` | `(pattern, counter, at, tz=None, partitions=None)` | Mirror of renderSequenceValue — interpolate ONE code. `at` is the |
+| `revive_add_interval` | `(at, interval, tz=None)` | Add a 'N unit' interval to `at` on the WALL calendar of `tz` (grace |
+| `revive_advance_spec` | `(every, period_kind)` | The interval a successor's sez label advances by — the authored |
+| `revive_expire_at` | `(at, every, tz=None)` | The calendar-anchored expiry instant for a reviving row — the first |
+| `sequence_partition_key` | `(pattern, partitions)` | Mirror of sequencePartitionKey — the FIXED 3-slot tuple joined with |
+| `valid_iana_tz` | `(tz)` | Mirror of the Intl.DateTimeFormat(timeZone:) construction probe — |
+| `validate_sequence_partitions` | `(pattern, partitions)` | Mirror of validateSequencePartitions — every used token requires its |
