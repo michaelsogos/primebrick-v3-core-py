@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "primebrick-core"
-version = "3.0.1"
+version = "3.0.3"
 description = "Python implementation of the Primebrick core wire contracts (ext-json codec), conformant to primebrick-v3-fabric-spec"
 readme = "README.md"
 license = { text = "MIT" }
